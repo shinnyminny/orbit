@@ -263,7 +263,7 @@ final class SpatialEngine: ObservableObject {
         suggestions = []
         // Stagger so each agent introduces itself from its own direction, one after another.
         for (i, spec) in list.enumerated() {
-            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 3.5) { self.addAgent(spec) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.4) { self.addAgent(spec) }
         }
     }
 
@@ -347,23 +347,53 @@ final class SpatialEngine: ObservableObject {
 
     // MARK: Speech -> 3D
     // AVSpeechSynthesizer.write gives us PCM buffers, so on-device speech can go through the HRTF panner (no API key needed).
+    // One voice at a time, everywhere: every line joins one queue and plays after the previous one ends.
+    // Audio for queued lines is fetched straight away, so waiting in line costs no extra time.
+    private struct Utterance { let id = UUID(); let agent: Agent; let line: String; let lang: String; let audio: Task<AVAudioPCMBuffer?, Never> }
+    private var speechQueue: [Utterance] = []
+    private var current: UUID?
+
     func speak(_ a: Agent, _ text: String? = nil, lang: String? = nil) {
+        guard Thread.isMainThread else { DispatchQueue.main.async { self.speak(a, text, lang: lang) }; return }
         let line = text ?? a.line
         let lang = lang ?? a.language
-        print("ORBIT speak \(a.name): \(line)")
+        print("ORBIT queue \(a.name): \(line)")
+        let audio = Task { await Backend.tts(line, speaker: a.voice, lang: lang).flatMap(self.decodeWAV) }
+        speechQueue.append(Utterance(agent: a, line: line, lang: lang, audio: audio))
+        playNext()
+    }
+
+    private func playNext() {
+        guard current == nil, !speechQueue.isEmpty else { return }
+        let u = speechQueue.removeFirst()
+        current = u.id
         ensureRunning()
-        DispatchQueue.main.async { self.speaking = a.id }
-        Task {
-            if let buf = await Backend.tts(line, speaker: a.voice, lang: lang).flatMap(self.decodeWAV) {
-                await MainActor.run { self.voiceSource = "Sarvam" }
-                a.player.scheduleBuffer(buf) { DispatchQueue.main.async { if self.speaking == a.id { self.speaking = nil } } }
-                a.player.play()
+        speaking = u.agent.id
+        Task { @MainActor in
+            // The agent was removed while its line waited: skip it.
+            guard u.agent.player.engine != nil else { finished(u.id); return }
+            if let buf = await u.audio.value {
+                voiceSource = "Sarvam"
+                u.agent.player.scheduleBuffer(buf) { DispatchQueue.main.async { self.finished(u.id) } }
+                u.agent.player.play()
+                // Watchdog: if audio is interrupted (route change), don't let the queue stall.
+                let secs = Double(buf.frameLength) / format.sampleRate + 2
+                DispatchQueue.main.asyncAfter(deadline: .now() + secs) { self.finished(u.id) }
             } else {
                 print("ORBIT TTS failed, falling back to on-device")
-                await MainActor.run { self.voiceSource = "iPhone voice (server off)" }
-                self.speakOnDevice(a, line, lang: lang)
+                voiceSource = "iPhone voice (server off)"
+                speakOnDevice(u.agent, u.line, lang: u.lang) { DispatchQueue.main.async { self.finished(u.id) } }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 30) { self.finished(u.id) }
             }
         }
+    }
+
+    private func finished(_ id: UUID) {
+        guard current == id else { return }
+        current = nil
+        speaking = nil
+        // A short breath between speakers so turns are easy to tell apart.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.playNext() }
     }
 
     private func decodeWAV(_ data: Data) -> AVAudioPCMBuffer? {
@@ -376,7 +406,7 @@ final class SpatialEngine: ObservableObject {
         return convert(raw, conv)
     }
 
-    func speakOnDevice(_ a: Agent, _ text: String, lang: String) {
+    func speakOnDevice(_ a: Agent, _ text: String, lang: String, done: @escaping () -> Void) {
         let utt = AVSpeechUtterance(string: text)
         utt.voice = AVSpeechSynthesisVoice(language: lang) ?? AVSpeechSynthesisVoice(language: "en-US")
         utt.pitchMultiplier = a.pitch
@@ -384,13 +414,10 @@ final class SpatialEngine: ObservableObject {
         synths[a.id] = synth
         var converter: AVAudioConverter?
         a.player.play()
-        DispatchQueue.main.async { self.speaking = a.id }
         synth.write(utt) { [weak self] buf in
             guard let self, let pcm = buf as? AVAudioPCMBuffer else { return }
             if pcm.frameLength == 0 { // end of utterance
-                a.player.scheduleBuffer(AVAudioPCMBuffer(pcmFormat: self.format, frameCapacity: 1)!) {
-                    DispatchQueue.main.async { if self.speaking == a.id { self.speaking = nil } }
-                }
+                a.player.scheduleBuffer(AVAudioPCMBuffer(pcmFormat: self.format, frameCapacity: 1)!) { done() }
                 return
             }
             if converter == nil { converter = AVAudioConverter(from: pcm.format, to: self.format) }
