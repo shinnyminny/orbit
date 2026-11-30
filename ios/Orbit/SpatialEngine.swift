@@ -112,10 +112,24 @@ final class SpatialEngine: ObservableObject {
     @Published var log: [(who: String, text: String)] = []
     private var history: [UUID: [[String: String]]] = [:]
 
+    /// Speech splits and spells names loosely ("Stockmate" is heard as "stock mate"), so compare letters only,
+    /// and accept a clear start of the name (5+ letters and at least half of it, e.g. "stock").
+    static func letters(_ s: String) -> String { s.lowercased().filter { $0.isLetter } }
+    static func mentions(_ text: String, _ name: String) -> Bool {
+        let said = letters(text), n = letters(name)
+        guard !n.isEmpty else { return false }
+        if said.contains(n) { return true }
+        let words = text.lowercased().split { !$0.isLetter }.map(String.init)
+        return words.contains { $0.count >= 5 && $0.count * 2 >= n.count && n.hasPrefix($0) }
+    }
+    func agentMentioned(in text: String) -> Agent? {
+        // Longest name first, so "Research" isn't taken for a shorter name it contains.
+        agents.sorted { $0.name.count > $1.name.count }.first { Self.mentions(text, $0.name) }
+    }
+
     /// Who hears you: an agent you name, else the one you're facing, else the one in front.
     func target(for text: String) -> Agent? {
-        let t = text.lowercased()
-        return agents.first { t.contains($0.name.lowercased()) }
+        agentMentioned(in: text)
             ?? agents.first { $0.id == focused }
             ?? agents.min { abs($0.azimuth) < abs($1.azimuth) }
     }
@@ -228,8 +242,8 @@ final class SpatialEngine: ObservableObject {
     }
 
     func removeAgent(named text: String) {
-        let said = text.lowercased()
-        guard let a = agents.first(where: { said.contains($0.name.lowercased()) }) else {
+        // A named agent, else the one you're facing ("remove this").
+        guard let a = agentMentioned(in: text) ?? agents.first(where: { $0.id == focused }) else {
             speak(narrator, t("Which agent should I remove? Say remove and its name.", "कौन सा एजेंट हटाऊँ? रिमूव और उसका नाम बोलिए।")); return
         }
         history[a.id] = nil
