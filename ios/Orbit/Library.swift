@@ -33,7 +33,7 @@ extension SpatialEngine {
     func makeAgent(_ s: SavedAgent) -> Agent {
         let dir = Self.directions.first { $0.name == s.direction } ?? Self.directions[0]
         return Agent(name: s.name, azimuth: dir.az, elevation: dir.el, language: "hi-IN", pitch: 1,
-                     line: "Hi, main \(s.name) hoon, aapke \(dir.name) pe. \(s.role).", voice: s.voice,
+                     line: "Hi, I'm \(s.name), on your \(dir.name). \(s.role).", voice: s.voice,
                      role: s.role, systemPrompt: s.systemPrompt, direction: dir.name)
     }
 
@@ -62,14 +62,14 @@ extension SpatialEngine {
     @discardableResult
     func activate(_ id: String) -> Bool {
         guard let i = library.firstIndex(where: { $0.id == id }), !library[i].active else { return true }
-        guard agents.count < Self.maxAgents, let firstFree = freeDirections.first else { speak(narrator, Self.fullMessage); return false }
+        guard agents.count < Self.maxAgents, let firstFree = freeDirections.first else { speak(narrator, fullMessage); return false }
         if !freeDirections.contains(library[i].direction) { library[i].direction = firstFree }
         library[i].active = true
         saveLibrary()
         let a = makeAgent(library[i])
         attach(a)
         agents.append(a)
-        speak(a)
+        speak(a, intro(a))
         return true
     }
 
@@ -83,7 +83,7 @@ extension SpatialEngine {
         if focused == a.id { focused = nil }
         if announce {
             log.append(("Orbit", "Removed \(a.name) from your \(a.direction). It's still saved."))
-            speak(narrator, "\(a.name) hata diya. Aapka \(a.direction) ab free hai.")
+            speak(narrator, t("Removed \(a.name). Your \(a.direction) is free now.", "\(a.name) हटा दिया। \(place(a.direction)) की जगह अब खाली है।"))
         }
     }
 

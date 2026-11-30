@@ -126,11 +126,12 @@ final class VoiceInput: ObservableObject {
         onFinal?(text)
     }
 
-    /// Hinglish words in the English transcript win (that's how Hinglish is spoken);
-    /// otherwise Hindi wins only if it is in Hindi script and iOS is at least as sure of it.
+    /// English unless you spoke Hindi: Hindi wins when the English transcript is clearly Hindi words in Roman letters,
+    /// or when the Hindi transcript is in Hindi script and iOS is at least as sure of it.
     static func pick(en: String, enConf: Float, hi: String, hiConf: Float) -> String {
         if en.isEmpty { return hi }
-        if hi.isEmpty || SpatialEngine.language(of: en) == .hinglish { return en }
-        return SpatialEngine.language(of: hi) == .hindi && hiConf >= enConf ? hi : en
+        let hiOK = !hi.isEmpty && SpatialEngine.language(of: hi) == .hindi
+        if hiOK && (SpatialEngine.soundsHindi(en) || hiConf >= enConf) { return hi }
+        return en
     }
 }

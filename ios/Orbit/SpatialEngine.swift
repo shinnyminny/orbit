@@ -75,22 +75,36 @@ final class SpatialEngine: ObservableObject {
     var payments: [String] = []
     var upiLink: URL?
 
-    // MARK: Language — reply in the language you spoke
-    enum Lang { case english, hindi, hinglish }
-    static let hinglishWords: Set<String> = ["hai", "hain", "kya", "kaise", "kaisa", "kaisi", "mera", "meri", "mere", "mujhe", "aap", "aapka", "tum", "karo", "karna", "karu", "karun", "kar", "nahi", "nahin", "haan", "acha", "accha", "achha", "theek", "kitna", "kitne", "bhi", "aaj", "kal", "batao", "bata", "ka", "ki", "ko", "hoon", "hu", "raha", "rahi", "chahiye", "kuch", "yaar", "bhai", "kyun", "kab", "kahan", "abhi", "paise", "wala", "wali", "sab", "bahut", "kaam", "liye"]
+    // MARK: Language — English by default, Hindi only when you speak Hindi
+    enum Lang { case english, hindi }
+    /// The language of the last thing you said; every line Orbit speaks follows it.
+    @Published var lastLang: Lang = .english
+    /// Roman-script words that only appear when someone is speaking Hindi (used to spot Hindi speech in the English transcript).
+    static let hindiWords: Set<String> = ["hai", "hain", "kya", "kaise", "kaisa", "kaisi", "mera", "meri", "mere", "mujhe", "aap", "aapka", "tum", "karo", "karna", "karu", "karun", "kar", "nahi", "nahin", "haan", "acha", "accha", "achha", "theek", "kitna", "kitne", "bhi", "aaj", "kal", "batao", "bata", "ka", "ki", "ko", "hoon", "hu", "raha", "rahi", "chahiye", "kuch", "yaar", "bhai", "kyun", "kab", "kahan", "abhi", "paise", "wala", "wali", "sab", "bahut", "kaam", "liye"]
 
     static func language(of text: String) -> Lang {
-        if text.unicodeScalars.contains(where: { (0x0900...0x097F).contains($0.value) }) { return .hindi }
-        let words = text.lowercased().split { !$0.isLetter }.map(String.init)
-        let n = words.filter { hinglishWords.contains($0) }.count
-        return n >= 2 || (n == 1 && words.count <= 3) ? .hinglish : .english
+        text.unicodeScalars.contains(where: { (0x0900...0x097F).contains($0.value) }) ? .hindi : .english
+    }
+    static func soundsHindi(_ romanText: String) -> Bool {
+        let words = romanText.lowercased().split { !$0.isLetter }.map(String.init)
+        let n = words.filter { hindiWords.contains($0) }.count
+        return n >= 2 || (n == 1 && words.count <= 2)
     }
 
-    static func replyRule(_ l: Lang) -> (instruction: String, tts: String) {
+    /// Pick the English or Hindi version of a fixed line, following the language you last spoke.
+    func t(_ en: String, _ hi: String) -> String { lastLang == .hindi ? hi : en }
+    var ttsLang: String { lastLang == .hindi ? "hi-IN" : "en-IN" }
+    static let hindiDirections = ["front": "सामने", "back": "पीछे", "left": "बाईं ओर", "right": "दाईं ओर",
+                                  "front-left": "आगे बाईं ओर", "front-right": "आगे दाईं ओर", "back-left": "पीछे बाईं ओर", "back-right": "पीछे दाईं ओर"]
+    func place(_ dir: String) -> String { t("on your \(dir)", "आपके \(Self.hindiDirections[dir] ?? dir)") }
+    func intro(_ a: Agent) -> String {
+        t("Hi, I'm \(a.name), \(place(a.direction)). \(a.role).", "नमस्ते, मैं \(a.name) हूँ, \(place(a.direction)).")
+    }
+
+    static func replyRule(_ l: Lang) -> String {
         switch l {
-        case .english: return ("The user spoke English: reply in plain English only, no Hindi words.", "en-IN")
-        case .hindi: return ("The user spoke Hindi: reply in pure Hindi only, written in Devanagari script, no English words unless there is no Hindi word.", "hi-IN")
-        case .hinglish: return ("The user spoke Hinglish: reply in natural Hinglish (everyday Hindi-English mix, written in Roman script).", "hi-IN")
+        case .english: return "The user spoke English: reply in plain English only. Never use Hindi or Hinglish words."
+        case .hindi: return "The user spoke Hindi: reply in pure Hindi only, written in Devanagari script. Do not mix in English or Roman-script words."
         }
     }
 
@@ -109,9 +123,10 @@ final class SpatialEngine: ObservableObject {
     func handle(_ text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else {
-            if let a = (pending != nil ? finance : nil) ?? target(for: "") { speak(a, "Sorry, samajh nahi aaya. Phir se boliye.") }
+            if let a = (pending != nil ? finance : nil) ?? target(for: "") { speak(a, t("Sorry, I didn't catch that. Please say it again.", "माफ़ कीजिए, मैं समझ नहीं पाई। फिर से बोलिए।")) }
             return
         }
+        lastLang = Self.language(of: text)
         if handlePayment(text) { return }
         if Self.isRemoveRequest(text) { log.append(("You", text)); removeAgent(named: text); return }
         if !suggestions.isEmpty, Self.isCreateSuggestions(text) {
@@ -131,10 +146,10 @@ final class SpatialEngine: ObservableObject {
         log.append(("You → \(a.name)", text))
         var h = history[a.id, default: []]
         h.append(["role": "user", "content": text])
-        let rule = Self.replyRule(Self.language(of: text))
+        let rule = Self.replyRule(lastLang)
         let others = agents.filter { $0.id != a.id }.map { "\($0.name) (\($0.role)) on the \($0.direction)" }.joined(separator: ", ")
         let base = a.systemPrompt.isEmpty ? "You are \(a.name). \(a.role)." : a.systemPrompt
-        let system = base + " You live in Orbit, a voice app where agents sit around the user in spatial audio; you are on the user's \(a.direction). Other agents: \(others). Shared context from Finance: wallet balance is \(balance) rupees (simulated)\(payments.isEmpty ? "" : ", recent payments: " + payments.suffix(3).joined(separator: "; ")). \(rule.instruction) Keep it to 1-2 short spoken sentences, no lists, no markdown, no emojis."
+        let system = base + " You live in Orbit, a voice app where agents sit around the user in spatial audio; you are on the user's \(a.direction). Other agents: \(others). Shared context from Finance: wallet balance is \(balance) rupees (simulated)\(payments.isEmpty ? "" : ", recent payments: " + payments.suffix(3).joined(separator: "; ")). \(rule) Keep it to 1-2 short spoken sentences, no lists, no markdown, no emojis."
         Task {
             let reply = await Backend.llm([["role": "system", "content": system]] + h.suffix(8))
                 ?? "I heard: \(text). Add the Groq key so I can really answer."
@@ -142,7 +157,7 @@ final class SpatialEngine: ObservableObject {
                 h.append(["role": "assistant", "content": reply])
                 self.history[a.id] = h
                 self.log.append((a.name, reply))
-                self.speak(a, reply, lang: rule.tts)
+                self.speak(a, reply)
             }
         }
     }
@@ -154,7 +169,7 @@ final class SpatialEngine: ObservableObject {
     ]
     static let voices = ["rahul", "priya", "kavya", "rohan", "neha", "amit", "shruti"]
     static let maxAgents = 8   // one per spot: the 8 directions above, never overlapping
-    static let fullMessage = "Aapke paas 8 agents hain, har direction mein ek. Jagah banane ke liye, remove aur agent ka naam boliye."
+    var fullMessage: String { t("You have 8 agents around you, one in every direction. To make room, say remove and an agent's name.", "आपके पास 8 एजेंट हैं, हर दिशा में एक। जगह बनाने के लिए, रिमूव और एजेंट का नाम बोलिए।") }
 
     static func isCreateRequest(_ t: String) -> Bool {
         t.range(of: #"\b(create|make|add|spawn|build|set up|banao|bana do)\b.*\bagent"#, options: [.regularExpression, .caseInsensitive]) != nil
@@ -166,7 +181,7 @@ final class SpatialEngine: ObservableObject {
 
     func buildAgent(from request: String) async {
         guard agents.count < Self.maxAgents, !freeDirections.isEmpty else {
-            await MainActor.run { log.append(("Orbit", Self.fullMessage)); speak(narrator, Self.fullMessage) }
+            await MainActor.run { log.append(("Orbit", fullMessage)); speak(narrator, fullMessage) }
             return
         }
         let free = freeDirections
@@ -198,24 +213,24 @@ final class SpatialEngine: ObservableObject {
         let role = String(((spec["role"] as? String) ?? "\(name) helper").prefix(80))
         let sys = String(((spec["system_prompt"] as? String) ?? "You are \(name). \(role).").prefix(1200))
         let a = Agent(name: name, azimuth: dir.az, elevation: dir.el, language: "hi-IN", pitch: 1,
-                      line: "Hi, main \(name) hoon, aapke \(dirName) pe. \(role).", voice: voice, role: role, systemPrompt: sys, direction: dirName)
+                      line: "Hi, I'm \(name), on your \(dirName). \(role).", voice: voice, role: role, systemPrompt: sys, direction: dirName)
         attach(a)
         agents.append(a)
         remember(a)
-        log.append((a.name, a.line))
-        speak(a)
+        log.append((a.name, intro(a)))
+        speak(a, intro(a))
         return a
     }
 
     // MARK: Remove an agent
     static func isRemoveRequest(_ t: String) -> Bool {
-        t.range(of: #"\b(remove|delete|dismiss|get rid of|hata do|hatao)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+        t.range(of: #"\b(remove|delete|dismiss|get rid of|hata do|hatao)\b|हटाओ|हटा दो|रिमूव"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     func removeAgent(named text: String) {
-        let t = text.lowercased()
-        guard let a = agents.first(where: { t.contains($0.name.lowercased()) }) else {
-            speak(narrator, "Kaunsa agent hataun? Remove aur uska naam boliye."); return
+        let said = text.lowercased()
+        guard let a = agents.first(where: { said.contains($0.name.lowercased()) }) else {
+            speak(narrator, t("Which agent should I remove? Say remove and its name.", "कौन सा एजेंट हटाऊँ? रिमूव और उसका नाम बोलिए।")); return
         }
         history[a.id] = nil
         deactivate(a.name.lowercased(), announce: true)
@@ -235,11 +250,11 @@ final class SpatialEngine: ObservableObject {
 
     func suggestAgents(for work: String) async {
         let room = min(3, Self.maxAgents - agents.count)
-        guard room > 0 else { await MainActor.run { log.append(("Orbit", Self.fullMessage)); speak(narrator, Self.fullMessage) }; return }
+        guard room > 0 else { await MainActor.run { log.append(("Orbit", fullMessage)); speak(narrator, fullMessage) }; return }
         let existing = agents.map(\.name).joined(separator: ", ")
         let prompt = """
         You design voice agents for Orbit, an audio-first assistant for Indian users. From the user's description of their work, propose exactly \(room) agents that would help them every day. Do not repeat these existing agents: \(existing).
-        Return JSON only: {"intro": one short spoken sentence in Hinglish (Roman script) naming the agents, "agents": [{"name": one short word, "role": under 8 words, "system_prompt": how it behaves (speaks in 1-2 short sentences), "voice": one of \(Self.voices)}]}
+        Return JSON only: {"intro": one short spoken sentence naming the agents, \(lastLang == .hindi ? "in pure Hindi (Devanagari)" : "in plain English"), "agents": [{"name": one short word, "role": under 8 words, "system_prompt": how it behaves (speaks in 1-2 short sentences), "voice": one of \(Self.voices)}]}
         """
         var list: [[String: Any]] = []
         var intro = ""
@@ -249,10 +264,10 @@ final class SpatialEngine: ObservableObject {
             intro = (obj["intro"] as? String) ?? ""
         }
         await MainActor.run {
-            guard !list.isEmpty else { speak(narrator, "Sorry, iske liye agents nahi soch payi. Phir se try kariye."); return }
+            guard !list.isEmpty else { speak(narrator, t("Sorry, I couldn't come up with agents for that. Please try again.", "माफ़ कीजिए, इसके लिए एजेंट नहीं सोच पाई। फिर से कोशिश कीजिए।")); return }
             suggestions = list
             let names = list.compactMap { $0["name"] as? String }.joined(separator: ", ")
-            let line = (intro.isEmpty ? "Aapke kaam ke liye main suggest karti hoon: \(names)." : intro) + " Add karne ke liye boliye, create them."
+            let line = (intro.isEmpty ? t("For your work I suggest \(names).", "आपके काम के लिए मेरे सुझाव: \(names)।") : intro) + t(" Say create them to add them.", " इन्हें जोड़ने के लिए बोलिए, क्रिएट देम।")
             log.append(("Orbit", line))
             speak(narrator, line)
         }
@@ -356,7 +371,7 @@ final class SpatialEngine: ObservableObject {
     func speak(_ a: Agent, _ text: String? = nil, lang: String? = nil) {
         guard Thread.isMainThread else { DispatchQueue.main.async { self.speak(a, text, lang: lang) }; return }
         let line = text ?? a.line
-        let lang = lang ?? a.language
+        let lang = lang ?? ttsLang
         print("ORBIT queue \(a.name): \(line)")
         let audio = Task { await Backend.tts(line, speaker: a.voice, lang: lang).flatMap(self.decodeWAV) }
         speechQueue.append(Utterance(agent: a, line: line, lang: lang, audio: audio))

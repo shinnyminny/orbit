@@ -24,7 +24,7 @@ struct SettingsView: View {
 
                 Section {
                     LabeledContent("Payments", value: "Simulated")
-                    LabeledContent("Voices", value: s.voiceSource == "Sarvam" ? "Sarvam (Hinglish)" : "iPhone (server off)")
+                    LabeledContent("Voices", value: s.voiceSource == "Sarvam" ? "Sarvam (English / Hindi)" : "iPhone (server off)")
                 } header: { Text("About") } footer: {
                     Text("Orbit is a prototype. No real money moves; your UPI PIN always stays with your UPI app.")
                 }
