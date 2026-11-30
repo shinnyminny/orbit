@@ -59,7 +59,11 @@ final class SpatialEngine: ObservableObject {
         do { try engine.start() } catch { tracking = "Audio error: \(error.localizedDescription)" }
         // Starting the mic can reconfigure audio and stop this engine; restart it when that happens.
         NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-            try? self?.engine.start()
+            self?.ensureRunning()
+        }
+        // AirPods connect/disconnect, cable audio (e.g. QuickTime) etc.
+        NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.ensureRunning()
         }
         startHeadTracking()
     }
@@ -257,6 +261,13 @@ final class SpatialEngine: ObservableObject {
 
     func detach(_ a: Agent) { engine.detach(a.player) }
 
+    /// Restart audio if a route change stopped it, so agents never go silent.
+    func ensureRunning() {
+        guard !engine.isRunning else { return }
+        try? AVAudioSession.sharedInstance().setActive(true)
+        do { try engine.start(); print("ORBIT audio engine restarted") } catch { print("ORBIT audio restart failed: \(error)") }
+    }
+
     func attach(_ a: Agent) {
         engine.attach(a.player)
         engine.connect(a.player, to: env, format: format)   // mono input is required for 3D placement
@@ -319,6 +330,7 @@ final class SpatialEngine: ObservableObject {
     func speak(_ a: Agent, _ text: String? = nil) {
         let line = text ?? a.line
         print("ORBIT speak \(a.name): \(line)")
+        ensureRunning()
         DispatchQueue.main.async { self.speaking = a.id }
         Task {
             if let buf = await Backend.tts(line, speaker: a.voice, lang: a.language).flatMap(self.decodeWAV) {

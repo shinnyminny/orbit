@@ -172,40 +172,35 @@ struct PressStyle: ButtonStyle {
     }
 }
 
-// MARK: Mic (hold to talk; AirPods squeeze does the same)
+// MARK: Mic (tap to start, tap again to send; AirPods squeeze does the same)
 struct MicButton: View {
     @EnvironmentObject var v: VoiceInput
     @Environment(\.accessibilityReduceMotion) var reduceMotion
-    @GestureState private var pressed = false
 
     var body: some View {
-        ZStack {
-            if v.listening && !reduceMotion {
-                // One quiet ring: shows Orbit is listening without shouting.
-                TimelineView(.animation) { t in
-                    let p = t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6
-                    Circle().stroke(Theme.listen.opacity(0.5 * (1 - p)), lineWidth: 1.5).frame(width: 76 + p * 30, height: 76 + p * 30)
+        Button { v.toggle() } label: {
+            ZStack {
+                if v.listening && !reduceMotion {
+                    // One quiet ring: shows Orbit is listening without shouting.
+                    TimelineView(.animation) { t in
+                        let p = t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6
+                        Circle().stroke(Theme.listen.opacity(0.5 * (1 - p)), lineWidth: 1.5).frame(width: 76 + p * 30, height: 76 + p * 30)
+                    }
                 }
+                Circle()
+                    .fill(v.listening ? Theme.listen : Color.white)
+                    .frame(width: 76, height: 76)
+                    .overlay(Image(systemName: v.listening ? "stop.fill" : "mic.fill")
+                        .font(.system(size: 26, weight: .semibold))
+                        .foregroundStyle(v.listening ? .white : .black)
+                        .contentTransition(.symbolEffect(.replace)))
             }
-            Circle()
-                .fill(v.listening ? Theme.listen : Color.white)
-                .frame(width: 76, height: 76)
-                .overlay(Image(systemName: v.listening ? "waveform" : "mic.fill")
-                    .font(.system(size: 26, weight: .semibold))
-                    .foregroundStyle(v.listening ? .white : .black)
-                    .contentTransition(.symbolEffect(.replace)))
-                .scaleEffect(pressed ? 0.92 : 1)
+            .frame(width: 112, height: 112)
+            .contentShape(Circle())
         }
-        .frame(width: 112, height: 112)
-        .contentShape(Circle())
-        .gesture(DragGesture(minimumDistance: 0)
-            .updating($pressed) { _, st, _ in st = true }
-            .onChanged { _ in v.start() }
-            .onEnded { _ in v.stop() })
-        .animation(Theme.press, value: pressed)
+        .buttonStyle(PressStyle())
         .animation(Theme.move, value: v.listening)
-        .accessibilityLabel(v.listening ? "Listening. Release to send" : "Hold to talk")
-        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(v.listening ? "Listening. Tap to send" : "Tap to talk")
     }
 }
 
