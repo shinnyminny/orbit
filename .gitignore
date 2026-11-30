@@ -5,3 +5,4 @@ context.md
 ios/build/
 xcuserdata/
 *.xcuserstate
+.deck/
