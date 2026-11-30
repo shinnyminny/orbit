@@ -1,0 +1,85 @@
+import UIKit
+
+// Finance hero scene. Shop "recognised by location" is simulated by a button; the shop's UPI ID comes from
+// the server (.env DEMO_SHOP_UPI_ID). Without it, every payment is SIMULATED against a mock wallet.
+struct Shop { let name: String; let upi: String? }
+
+enum PaymentStep { case askAmount(Shop), confirm(Shop, Int) }
+
+extension SpatialEngine {
+    var finance: Agent? { agents.first { $0.name.lowercased().contains("finance") } }
+
+    func enterShop() {
+        print("ORBIT enterShop tapped, finance=\(finance?.name ?? "nil")")
+        Task {
+            var shop = Shop(name: "Sharma General Store", upi: nil)
+            if let (data, code) = await Backend.get("/api/shop"), code == 200,
+               let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                shop = Shop(name: o["name"] as? String ?? shop.name, upi: o["upi"] as? String)
+            }
+            await MainActor.run {
+                guard let f = self.finance else { self.log.append(("Orbit", "Create a Finance agent first.")); return }
+                self.pending = .askAmount(shop)
+                print("ORBIT pending=askAmount shop=\(shop.name)")
+                self.log.append(("Orbit", "📍 You're at \(shop.name) (simulated location)"))
+                self.speak(f, "Aap \(shop.name) pe ho. Kitna pay karun?")
+            }
+        }
+    }
+
+    static func amount(in text: String) -> Int? {
+        let digits = text.replacingOccurrences(of: ",", with: "")
+        if let r = digits.range(of: #"\d+"#, options: .regularExpression) { return Int(digits[r]) }
+        // ponytail: only a few spoken numbers; Apple Speech usually returns digits anyway.
+        let words = ["hundred": 100, "two hundred": 200, "five hundred": 500, "thousand": 1000, "one thousand": 1000]
+        return words.filter { text.lowercased().contains($0.key) }.max { $0.key.count < $1.key.count }?.value
+    }
+    static func isYes(_ t: String) -> Bool { t.range(of: #"^\W*(yes|yeah|yep|sure|ok|okay|confirm|pay|haan|haa|han|ha|ji|theek|हाँ|हां)(?=[\s.,!?]|$)"#, options: [.regularExpression, .caseInsensitive]) != nil }
+    static func isNo(_ t: String) -> Bool { t.range(of: #"^\W*(no|nope|cancel|stop|nahi|nahin|na|mat|नहीं)(?=[\s.,!?]|$)"#, options: [.regularExpression, .caseInsensitive]) != nil }
+
+    /// Returns true if the utterance was part of a payment conversation.
+    func handlePayment(_ text: String) -> Bool {
+        print("ORBIT handlePayment text='\(text)' pending=\(String(describing: pending))")
+        guard let step = pending, let f = finance else { return false }
+        log.append(("You → \(f.name)", text))
+        switch step {
+        case .askAmount(let shop):
+            if Self.isNo(text) { pending = nil; speak(f, "Theek hai, koi payment nahi."); return true }
+            guard let amt = Self.amount(in: text), amt > 0, amt <= 100_000 else { speak(f, "Sorry, kitna? Ek number boliye, jaise 500."); return true }
+            pending = .confirm(shop, amt)
+            speak(f, "\(shop.name) ko \(amt) rupaye pay karun? Haan ya na boliye.")
+        case .confirm(let shop, let amt):
+            if Self.isYes(text) { pay(shop, amt, f) }
+            else if Self.isNo(text) { pending = nil; speak(f, "Cancel kar diya. Kuch pay nahi hua.") }
+            else { speak(f, "Haan ya na boliye. \(shop.name) ko \(amt) rupaye pay karun?") }
+        }
+        return true
+    }
+
+    func pay(_ shop: Shop, _ amt: Int, _ f: Agent) {
+        pending = nil
+        if let upi = shop.upi, var c = URLComponents(string: "upi://pay") {
+            c.queryItems = [.init(name: "pa", value: upi), .init(name: "pn", value: shop.name),
+                            .init(name: "am", value: "\(amt).00"), .init(name: "cu", value: "INR"), .init(name: "tn", value: "Orbit")]
+            upiLink = c.url
+            receipt = "Handed off ₹\(amt) to \(shop.name) → your UPI app (enter PIN there)"
+            speak(f, "Aapka UPI app khol rahi hoon, \(amt) rupaye \(shop.name) ke liye. PIN wahan daaliye.")
+            openUPIIfActive()
+        } else {
+            guard balance >= amt else { speak(f, "Balance kam hai. Aapke paas \(balance) rupaye hain."); return }
+            balance -= amt
+            receipt = "SIMULATED · Paid ₹\(amt) to \(shop.name) · \(Date().formatted(date: .omitted, time: .shortened)) · confirmed by voice"
+            payments.append("₹\(amt) to \(shop.name)")
+            speak(f, "Ho gaya. \(shop.name) ko \(amt) rupaye pay kar diye. Yeh simulated payment tha. Ab aapka balance \(balance) rupaye hai.")
+        }
+    }
+
+    /// iOS only opens another app from the foreground; if locked, it opens when you unlock Orbit.
+    func openUPIIfActive() {
+        guard let url = upiLink, UIApplication.shared.applicationState == .active else { return }
+        upiLink = nil
+        UIApplication.shared.open(url) { ok in
+            if !ok { DispatchQueue.main.async { self.log.append(("Orbit", "No UPI app could open the payment.")) } }
+        }
+    }
+}

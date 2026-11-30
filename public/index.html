@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Orbit</title>
+<style>
+  :root { --bg:#0b0d12; --panel:#151922; --line:#262c38; --text:#e8ecf3; --dim:#8a93a6; --accent:#6ea8ff; --glow:#ffd166; --ok:#4cd295; }
+  * { box-sizing:border-box } body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 system-ui,sans-serif }
+  header { display:flex; justify-content:space-between; align-items:center; padding:14px 20px; border-bottom:1px solid var(--line) }
+  h1 { font-size:20px; margin:0 } .badge { font-size:12px; color:var(--dim) } .warn { color:var(--glow) }
+  main { display:grid; grid-template-columns:minmax(320px,1fr) 380px; gap:16px; padding:16px; max-width:1200px; margin:auto }
+  @media (max-width:800px){ main { grid-template-columns:1fr } }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px }
+  #orbit { position:relative; aspect-ratio:1; max-width:520px; margin:auto; border-radius:50%; border:1px dashed var(--line) }
+  .node { position:absolute; width:96px; margin:-48px 0 0 -48px; text-align:center; cursor:pointer; transition:.2s }
+  .dot { width:58px; height:58px; margin:auto; border-radius:50%; background:#222a38; border:2px solid var(--accent); display:grid; place-items:center; font-weight:700 }
+  .node.sel .dot { border-color:var(--ok) } .node.speaking .dot { background:var(--glow); color:#000; box-shadow:0 0 30px var(--glow) }
+  .node small { color:var(--dim); display:block } #me { left:50%; top:50% } #me .dot { border-color:var(--dim) }
+  .row { display:flex; gap:8px; margin:8px 0 } input,textarea,select,button { font:inherit; color:var(--text); background:#0f131a; border:1px solid var(--line); border-radius:8px; padding:8px }
+  input,textarea { flex:1 } button { cursor:pointer; background:#1f2836 } button.primary { background:var(--accent); color:#000; border:0 }
+  #ptt.on { background:#e5484d; color:#fff }
+  #log { height:240px; overflow:auto; font-size:14px } #log p { margin:4px 0 } #log b { color:var(--accent) }
+  .card { border:1px solid var(--line); border-radius:8px; padding:8px; margin:6px 0; font-size:14px } .card b { color:var(--accent) }
+  .sim { font-size:11px; background:var(--glow); color:#000; padding:1px 6px; border-radius:4px; font-weight:700 }
+  #receipt { border:1px dashed var(--ok); padding:8px; border-radius:8px; margin-top:8px; font-size:14px }
+  h3 { margin:4px 0 8px; font-size:15px }
+</style>
+</head>
+<body>
+<header>
+  <h1>◎ Orbit</h1>
+  <span class="badge" id="mode"></span>
+</header>
+<main>
+  <section>
+    <div class="panel">
+      <div id="orbit"><div class="node" id="me"><div class="dot">You</div></div></div>
+      <div class="row">
+        <button id="ptt" class="primary">🎙 Push to talk</button>
+        <select id="lang"><option value="en-IN">English (IN)</option><option value="hi-IN">हिन्दी</option></select>
+        <button id="shop">🏪 Enter Sharma General Store</button>
+      </div>
+      <form class="row" id="say"><input id="text" placeholder='Type or say: "create a research agent for my project"' autocomplete="off"><button>Send</button></form>
+      <p class="badge">🎧 Wear headphones or AirPods: each agent speaks from its own direction. Head tracking is not supported in this web prototype.</p>
+    </div>
+  </section>
+  <aside>
+    <div class="panel">
+      <h3>Wallet <span class="sim">SIMULATED</span></h3>
+      <div style="font-size:26px">₹<span id="bal">2,000</span></div>
+      <div id="receipt" hidden></div>
+    </div>
+    <div class="panel" style="margin-top:12px">
+      <h3>Transcript</h3><div id="log"></div>
+    </div>
+    <div class="panel" style="margin-top:12px">
+      <h3>Agents from your work <span class="badge">(demo, no real accounts connected)</span></h3>
+      <textarea id="job" rows="2" placeholder="I run a kirana store in Delhi"></textarea>
+      <div class="row"><button id="suggest">Suggest agents</button><button id="createAll" hidden>Create all</button></div>
+      <div id="cards"></div>
+    </div>
+  </aside>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

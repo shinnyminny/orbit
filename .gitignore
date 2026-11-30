@@ -1,0 +1,7 @@
+node_modules
+.env
+.DS_Store
+context.md
+ios/build/
+xcuserdata/
+*.xcuserstate
