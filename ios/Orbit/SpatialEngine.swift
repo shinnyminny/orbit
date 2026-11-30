@@ -75,6 +75,25 @@ final class SpatialEngine: ObservableObject {
     var payments: [String] = []
     var upiLink: URL?
 
+    // MARK: Language — reply in the language you spoke
+    enum Lang { case english, hindi, hinglish }
+    static let hinglishWords: Set<String> = ["hai", "hain", "kya", "kaise", "kaisa", "kaisi", "mera", "meri", "mere", "mujhe", "aap", "aapka", "tum", "karo", "karna", "karu", "karun", "kar", "nahi", "nahin", "haan", "acha", "accha", "achha", "theek", "kitna", "kitne", "bhi", "aaj", "kal", "batao", "bata", "ka", "ki", "ko", "hoon", "hu", "raha", "rahi", "chahiye", "kuch", "yaar", "bhai", "kyun", "kab", "kahan", "abhi", "paise", "wala", "wali", "sab", "bahut", "kaam", "liye"]
+
+    static func language(of text: String) -> Lang {
+        if text.unicodeScalars.contains(where: { (0x0900...0x097F).contains($0.value) }) { return .hindi }
+        let words = text.lowercased().split { !$0.isLetter }.map(String.init)
+        let n = words.filter { hinglishWords.contains($0) }.count
+        return n >= 2 || (n == 1 && words.count <= 3) ? .hinglish : .english
+    }
+
+    static func replyRule(_ l: Lang) -> (instruction: String, tts: String) {
+        switch l {
+        case .english: return ("The user spoke English: reply in plain English only, no Hindi words.", "en-IN")
+        case .hindi: return ("The user spoke Hindi: reply in pure Hindi only, written in Devanagari script, no English words unless there is no Hindi word.", "hi-IN")
+        case .hinglish: return ("The user spoke Hinglish: reply in natural Hinglish (everyday Hindi-English mix, written in Roman script).", "hi-IN")
+        }
+    }
+
     // MARK: Conversation
     @Published var log: [(who: String, text: String)] = []
     private var history: [UUID: [[String: String]]] = [:]
@@ -112,9 +131,10 @@ final class SpatialEngine: ObservableObject {
         log.append(("You → \(a.name)", text))
         var h = history[a.id, default: []]
         h.append(["role": "user", "content": text])
+        let rule = Self.replyRule(Self.language(of: text))
         let others = agents.filter { $0.id != a.id }.map { "\($0.name) (\($0.role)) on the \($0.direction)" }.joined(separator: ", ")
         let base = a.systemPrompt.isEmpty ? "You are \(a.name). \(a.role)." : a.systemPrompt
-        let system = base + " You live in Orbit, a voice app where agents sit around the user in spatial audio; you are on the user's \(a.direction). Other agents: \(others). Shared context from Finance: wallet balance is \(balance) rupees (simulated)\(payments.isEmpty ? "" : ", recent payments: " + payments.suffix(3).joined(separator: "; ")). Reply in natural Hinglish (everyday Hindi-English mix, written in Roman script, like Indians speak), in 1-2 short spoken sentences, no lists, no markdown, no emojis."
+        let system = base + " You live in Orbit, a voice app where agents sit around the user in spatial audio; you are on the user's \(a.direction). Other agents: \(others). Shared context from Finance: wallet balance is \(balance) rupees (simulated)\(payments.isEmpty ? "" : ", recent payments: " + payments.suffix(3).joined(separator: "; ")). \(rule.instruction) Keep it to 1-2 short spoken sentences, no lists, no markdown, no emojis."
         Task {
             let reply = await Backend.llm([["role": "system", "content": system]] + h.suffix(8))
                 ?? "I heard: \(text). Add the Groq key so I can really answer."
@@ -122,7 +142,7 @@ final class SpatialEngine: ObservableObject {
                 h.append(["role": "assistant", "content": reply])
                 self.history[a.id] = h
                 self.log.append((a.name, reply))
-                self.speak(a, reply)
+                self.speak(a, reply, lang: rule.tts)
             }
         }
     }
@@ -327,20 +347,21 @@ final class SpatialEngine: ObservableObject {
 
     // MARK: Speech -> 3D
     // AVSpeechSynthesizer.write gives us PCM buffers, so on-device speech can go through the HRTF panner (no API key needed).
-    func speak(_ a: Agent, _ text: String? = nil) {
+    func speak(_ a: Agent, _ text: String? = nil, lang: String? = nil) {
         let line = text ?? a.line
+        let lang = lang ?? a.language
         print("ORBIT speak \(a.name): \(line)")
         ensureRunning()
         DispatchQueue.main.async { self.speaking = a.id }
         Task {
-            if let buf = await Backend.tts(line, speaker: a.voice, lang: a.language).flatMap(self.decodeWAV) {
+            if let buf = await Backend.tts(line, speaker: a.voice, lang: lang).flatMap(self.decodeWAV) {
                 await MainActor.run { self.voiceSource = "Sarvam" }
                 a.player.scheduleBuffer(buf) { DispatchQueue.main.async { if self.speaking == a.id { self.speaking = nil } } }
                 a.player.play()
             } else {
                 print("ORBIT TTS failed, falling back to on-device")
                 await MainActor.run { self.voiceSource = "iPhone voice (server off)" }
-                self.speakOnDevice(a, line)
+                self.speakOnDevice(a, line, lang: lang)
             }
         }
     }
@@ -355,9 +376,9 @@ final class SpatialEngine: ObservableObject {
         return convert(raw, conv)
     }
 
-    func speakOnDevice(_ a: Agent, _ text: String) {
+    func speakOnDevice(_ a: Agent, _ text: String, lang: String) {
         let utt = AVSpeechUtterance(string: text)
-        utt.voice = AVSpeechSynthesisVoice(language: a.language) ?? AVSpeechSynthesisVoice(language: "en-US")
+        utt.voice = AVSpeechSynthesisVoice(language: lang) ?? AVSpeechSynthesisVoice(language: "en-US")
         utt.pitchMultiplier = a.pitch
         let synth = AVSpeechSynthesizer()
         synths[a.id] = synth
